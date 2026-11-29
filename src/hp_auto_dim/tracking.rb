@@ -270,6 +270,7 @@ module HP
         next unless iv
         next if lo && (iv[1] < lo || iv[0] > hi)
         parts.concat(entity_geometry_fp(entity, model))
+        parts.concat(bb_of(entity).map { |v| (v / (0.01 * MM)).round })
       end
       true
     end
@@ -289,7 +290,6 @@ module HP
       state = @runtimes.delete(model.object_id) if @runtimes
       UI.stop_timer(state[:timer]) if state && state[:timer]
       @attached.delete(model.object_id) if @attached
-      @overlays.delete(model.object_id) if @overlays
     end
 
     class HPGeometryObserver < Sketchup::EntitiesObserver
@@ -319,7 +319,7 @@ module HP
       def onLayerRemoved(_layers, _layer); HP::AutoDim.invalidate_tracking(@model); end
       def onLayerFolderChanged(_layers, folder)
         # bật/tắt thư mục HP DIM chỉ ẩn/hiện DIM, không ảnh hưởng đối tượng được dim
-        return if HP::AutoDim.folder_owned?(folder)
+        return if HP::AutoDim.folder_owned?(@model, folder)
         HP::AutoDim.invalidate_tracking(@model)
       end
       def onParentFolderChanged(layers, layer); onLayerChanged(layers, layer); end

@@ -9,6 +9,7 @@ module HP
     TAG_PREFIX  = 'HP_DIM'.freeze
     TAG_FOLDER  = 'HP DIM'.freeze
     ICON_DIR    = File.join(File.dirname(__FILE__), 'icons').freeze
+    UI_DIR      = File.join(File.dirname(__FILE__), 'ui').freeze
     MM          = 1.mm.to_f
     IDENTITY_TR = Geom::Transformation.new
 
@@ -268,7 +269,6 @@ module HP
       s['tag'] = tag.name
       s['tag_pid'] = tag.persistent_id
       tag.set_attribute(PLUGIN_ID, 'owned_tag', true) unless tag.get_attribute(PLUGIN_ID, 'owned_tag', false)
-      file_tag(tag.model, tag)
       tag
     end
 
@@ -277,8 +277,12 @@ module HP
     end
 
     # ---- Thư mục tag "HP DIM" chứa tag DIM của từng scene (SketchUp 2021+) ----
-    def self.folder_owned?(folder)
-      folder && folder.respond_to?(:get_attribute) && folder.get_attribute(PLUGIN_ID, 'owned_folder', false)
+    # Thư mục của plugin được nhận ra bằng persistent id lưu trên model (không
+    # ghi thuộc tính lên LayerFolder).
+    def self.folder_owned?(model, folder)
+      return false unless model && folder && folder.respond_to?(:persistent_id)
+      pid = model.get_attribute(PLUGIN_ID, 'dim_folder_pid', nil)
+      pid ? folder.persistent_id == pid : folder.name == TAG_FOLDER
     end
 
     def self.dim_folder(model)
@@ -287,10 +291,8 @@ module HP
       folders = layers.folders
       pid = model.get_attribute(PLUGIN_ID, 'dim_folder_pid', nil)
       folder = folders.find { |f| f.persistent_id == pid } if pid
-      folder ||= folders.find { |f| folder_owned?(f) }
       folder ||= folders.find { |f| f.name == TAG_FOLDER }
       folder ||= layers.add_folder(TAG_FOLDER)
-      folder.set_attribute(PLUGIN_ID, 'owned_folder', true) unless folder_owned?(folder)
       model.set_attribute(PLUGIN_ID, 'dim_folder_pid', folder.persistent_id) unless pid == folder.persistent_id
       folder
     rescue StandardError => err
@@ -385,6 +387,9 @@ module HP
         apply_scene_visibility(model, tag, pg)
       end
       remember_tag(tag, {})
+      # Chỉ chuyển tag vào thư mục trong lệnh người dùng bấm (tạo DIM), không
+      # làm trong lúc tự cập nhật.
+      file_tag(model, tag)
       # tạo DIM mới: gom luôn các tag DIM cũ còn nằm ngoài thư mục
       hp_tags(model).each { |t| file_tag(model, t) if t.folder.nil? } if tag.respond_to?(:folder)
       owner = pg || model
@@ -880,9 +885,26 @@ module HP
     def self.owned_items(ents, s)
       items = dim_items(ents, s['id'])
       gpid = s['gpid']
-      return items unless gpid && items.size > 1
+      return items unless gpid
       own = items.select { |i| !i.is_a?(Sketchup::Group) || i.persistent_id == gpid }
-      own.any? { |i| i.is_a?(Sketchup::Group) } ? own : []
+      # Nhóm gốc đã bị xóa, chỉ còn bản copy: bộ dim coi như đã xóa, bản copy giữ nguyên.
+      return [] if items.any? { |i| i.is_a?(Sketchup::Group) } && own.none? { |i| i.is_a?(Sketchup::Group) }
+      own
+    end
+
+    # Chỉ vẽ lại vào nhóm cũ khi nhóm chưa bị dời/xoay: điểm dim được tính theo
+    # toạ độ model, vẽ vào nhóm đã dời (ví dụ dời cả tủ lẫn nhóm dim) sẽ bị lệch.
+    def self.reusable_group?(group)
+      group.valid? && group.transformation.identity?
+    rescue StandardError
+      false
+    end
+
+    # nhóm DIM không còn dim nào thì xóa luôn (nhóm rỗng là lỗi trong file)
+    def self.drop_if_empty(entities)
+      owner = entities.respond_to?(:parent) ? entities.parent : nil
+      return unless owner.is_a?(Sketchup::ComponentDefinition) && owner.group? && entities.length == 0
+      owner.instances.each { |g| g.erase! if g.valid? && hp_dim?(g) }
     end
 
     # Vẽ lại vào CHÍNH nhóm DIM cũ (không tạo nhóm/definition mới ở mỗi lần
@@ -890,7 +912,7 @@ module HP
     def self.replace_dims(ents, s, tag)
       old_items = owned_items(ents, s)
       groups = old_items.select { |i| i.is_a?(Sketchup::Group) && i.valid? }
-      reuse = groups.size == 1 ? groups.first : nil
+      reuse = groups.size == 1 && reusable_group?(groups.first) ? groups.first : nil
       return redraw_in_group(ents, s, tag, reuse, old_items - [reuse]) { yield } if reuse
       @cur_set = s['id']
       fresh = begin_group(ents, s['id'], tag, group_name(s['mode']))
@@ -942,6 +964,7 @@ module HP
       else
         group.entities.erase_entities(before.select(&:valid?)) unless before.empty?
         ents.erase_entities(loose.select(&:valid?)) unless loose.empty?
+        drop_if_empty(group.entities)
       end
       if @dim_index && @dim_index[ents.object_id]
         @dim_index[ents.object_id][s['id']] = [group]
@@ -3014,14 +3037,10 @@ module HP
       Sketchup.active_model.select_tool(HPDimTool.new(mode))
     end
 
-    # ================= Hiển thị kích thước (overlay + đo nhanh) =================
+    # ================= Vẽ kích thước tạm (công cụ Đo nhanh) =================
     INFO_BLUE = Sketchup::Color.new(30, 90, 200)
     INFO_TEXT = Sketchup::Color.new(10, 40, 120)
     INFO_GRAY = Sketchup::Color.new(120, 120, 120)
-
-    def self.info_on?
-      @info_on == true
-    end
 
     def self.ov_dim(view, p1, p2, dir, len)
       pm = mid(p1, p2)
@@ -3097,116 +3116,6 @@ module HP
         dir = X_AXIS if dir.length.to_f < 1e-9
         ov_dim(view, p1, p2, dir.normalize, e.length.to_f)
       end
-    end
-
-    def self.def_world(d, model, depth)
-      return IDENTITY_TR if depth > 30
-      path = model.active_path
-      if path && !path.empty?
-        t = IDENTITY_TR
-        path.each do |inst|
-          t = t * inst.transformation
-          return t if inst.definition == d
-        end
-      end
-      insts = d.instances.select(&:valid?)
-      vis = insts.select { |i| visible?(i) }
-      insts = vis unless vis.empty?
-      inst = insts.first
-      return IDENTITY_TR unless inst
-      par = inst.parent
-      base = par.is_a?(Sketchup::Model) ? IDENTITY_TR : def_world(par, model, depth + 1)
-      base * inst.transformation
-    end
-
-    def self.world_tr(e, model)
-      d = e.parent
-      return IDENTITY_TR if d.is_a?(Sketchup::Model)
-      return model.edit_transform unless d.respond_to?(:instances)
-      def_world(d, model, 0)
-    end
-
-    # Chọn nhiều đối tượng: hộp bao chung chỉ tính lại khi vùng chọn hoặc
-    # model thay đổi, không tính lại ở mỗi khung hình khi xoay/zoom.
-    def self.big_selection_info(model, sel)
-      edges = sel.grep(Sketchup::Edge)
-      if edges.size == sel.size && edges.size <= 40
-        return [:edges, edges.map { |e| [e, world_tr(e, model)] }]
-      end
-      bb = Geom::BoundingBox.new
-      sel.each do |e|
-        next unless e.respond_to?(:bounds)
-        w = world_tr(e, model)
-        eb = e.bounds
-        next if eb.empty?
-        (0..7).each { |i| bb.add(w * eb.corner(i)) }
-      end
-      return [:none] if bb.empty?
-      [:box, bb.min, [Geom::Vector3d.new(bb.width.to_f, 0, 0),
-                      Geom::Vector3d.new(0, bb.height.to_f, 0),
-                      Geom::Vector3d.new(0, 0, bb.depth.to_f)]]
-    end
-
-    def self.draw_info(view)
-      return unless @info_on
-      model = view.model
-      selection = model.selection
-      n = selection.length
-      return if n == 0
-      if n > 12
-        path = model.active_path
-        key = [model.object_id, n, selection[0].object_id, selection[n - 1].object_id,
-               runtime(model)[:tx], path ? path.size : 0]
-        if @info_key != key
-          @info_data = big_selection_info(model, selection.to_a)
-          @info_key = key
-        end
-        data = @info_data
-        case data[0]
-        when :edges
-          data[1].each { |e, tr| draw_entity_dims(view, e, tr) if e.valid? }
-        when :box
-          draw_box_dims(view, IDENTITY_TR, data[1], data[2])
-        end
-        return
-      end
-      selection.each { |e| draw_entity_dims(view, e, world_tr(e, model)) }
-    rescue => err
-      @info_key = nil
-      log_once("HP overlay error: #{err.message} #{err.backtrace.first}")
-    end
-
-    if defined?(Sketchup::Overlay)
-      class HPOverlay < Sketchup::Overlay
-        def initialize
-          super('hp_autodim_size_overlay', 'HP - Kích thước đối tượng được chọn')
-        end
-
-        def draw(view)
-          HP::AutoDim.draw_info(view)
-        end
-      end
-    end
-
-    def self.toggle_info
-      unless defined?(Sketchup::Overlay)
-        UI.messagebox('Chức năng này cần SketchUp 2023 trở lên.')
-        return
-      end
-      @info_on = !@info_on
-      m = Sketchup.active_model
-      attach(m)
-      begin
-        if @info_on
-          ov = ensure_overlay(m)
-          ov.enabled = true if ov
-        else
-          (@overlays || {}).each_value { |o| o.enabled = false }
-        end
-      rescue StandardError => err
-        log_once("HP overlay: #{err.message}")
-      end
-      m.active_view.invalidate
     end
 
     # ---------------- Tool đo nhanh: rê chuột vào cạnh / mặt / chi tiết (kể cả group lồng sâu) ----------------
@@ -3468,6 +3377,7 @@ module HP
         e = found[pid]
         if e && e.valid? && e.respond_to?(:bounds)
           parts.concat(entity_geometry_fp(e, model))
+          parts.concat(bb_of(e).map { |v| (v / (0.01 * MM)).round })
         else
           parts << "x#{pid}"
         end
@@ -3607,6 +3517,7 @@ module HP
       persistence_done = true
       @replacement_batch.each do |entities, old_items, _fresh|
         entities.erase_entities(old_items.select(&:valid?)) unless old_items.empty?
+        drop_if_empty(entities)
       end
       model.commit_operation
       operation_started = false
@@ -3721,17 +3632,49 @@ module HP
       schedule_update(m) if changed
     end
 
-    # Chỉ tự sửa model khi người dùng ở công cụ Chọn (hoặc xoay/zoom) và không
-    # mở group nào: sửa model giữa lúc công cụ khác (Move, Push/Pull, công cụ
-    # dim...) đang dở thao tác dễ làm hỏng lịch sử Undo / văng SketchUp; khi
+    # Chỉ sửa model khi KHÔNG có thao tác nào đang mở dở (của công cụ SketchUp
+    # như Move/Push-Pull hay của plugin khác), không mở group nào, và công cụ
+    # đang dùng ở trạng thái nghỉ. Sửa model chen vào thao tác chưa kết thúc là
+    # nguyên nhân hàng đầu làm hỏng lịch sử Undo / file / văng SketchUp; khi
     # đang mở group, SketchUp trả tọa độ theo hệ khác làm dim tính sai.
-    def self.safe_to_update?(model)
+    # manual = người dùng tự bấm (Cập nhật, Lưu cài đặt): cho phép khi đang ở
+    # công cụ Ruby (vd công cụ dim của plugin) vì giữa hai click không có thao tác mở.
+    def self.safe_to_update?(model, manual = false)
+      state = runtime(model)
+      return false if state[:op_open]
       path = model.active_path
       return false if path && !path.empty?
       name = model.tools.active_tool_name.to_s
-      name.empty? || name == 'SelectionTool' || name.start_with?('Camera')
-    rescue StandardError
-      true
+      return true if name.empty? || name == 'SelectionTool' || name.start_with?('Camera')
+      return manual if name == 'RubyTool'
+      state[:tool_state].to_i == 0
+    rescue StandardError => err
+      log_once("HP kiểm tra an toàn: #{err.message}")
+      false
+    end
+
+    def self.transaction_started(model)
+      runtime(model)[:op_open] = true unless @updating
+    end
+
+    def self.transaction_ended(model)
+      runtime(model)[:op_open] = false unless @updating
+    end
+
+    def self.tool_changed(model, tool_state)
+      runtime(model)[:tool_state] = tool_state.to_i
+    end
+
+    # Cập nhật do người dùng bấm (nút Cập nhật kích thước)
+    def self.manual_refresh(model)
+      return if model.nil?
+      unless safe_to_update?(model, true)
+        UI.messagebox("Đang có thao tác chưa xong hoặc đang mở group.\n" \
+                      "Hãy hoàn tất thao tác / thoát group (Esc) rồi bấm Cập nhật lại.")
+        return
+      end
+      runtime(model)[:after_undo] = false
+      refresh_all(model, true)
     end
 
     # Debounce thật: chờ 1 giây sau thao tác CUỐI (tối đa 4 giây) thay vì chạy
@@ -3761,6 +3704,7 @@ module HP
     end
 
     def self.after_undo(model)
+      transaction_ended(model)
       note_transaction(model)
       invalidate_tracking(model)
       state = runtime(model)
@@ -3774,7 +3718,20 @@ module HP
     end
 
     class HPModelObserver < Sketchup::ModelObserver
+      def onTransactionStart(model)
+        HP::AutoDim.transaction_started(model)
+      end
+
+      def onTransactionAbort(model)
+        HP::AutoDim.transaction_ended(model)
+      end
+
+      def onTransactionEmpty(model)
+        HP::AutoDim.transaction_ended(model)
+      end
+
       def onTransactionCommit(model)
+        HP::AutoDim.transaction_ended(model)
         HP::AutoDim.note_transaction(model)
         HP::AutoDim.user_committed(model)
         HP::AutoDim.schedule_update(model)
@@ -3797,6 +3754,17 @@ module HP
 
       def onDeleteModel(model)
         HP::AutoDim.forget_model(model)
+      end
+    end
+
+    # Trạng thái công cụ: 0 = đang nghỉ (vd Move chưa click hoặc đã xong một lần dời)
+    class HPToolsObserver < Sketchup::ToolsObserver
+      def initialize(model); @model = model; end
+      def onActiveToolChanged(_tools, _tool_name, _tool_id, *rest)
+        HP::AutoDim.tool_changed(@model, rest.first || 0)
+      end
+      def onToolStateChanged(_tools, _tool_name, _tool_id, tool_state)
+        HP::AutoDim.tool_changed(@model, tool_state)
       end
     end
 
@@ -3825,25 +3793,9 @@ module HP
       model.definitions.add_observer(state[:definitions_observer])
       state[:tags_observer] = HPTagObserver.new(model)
       model.layers.add_observer(state[:tags_observer])
+      state[:tools_observer] = HPToolsObserver.new(model)
+      model.tools.add_observer(state[:tools_observer])
       @attached[model.object_id] = true
-      ensure_overlay(model).enabled = true if @info_on && ensure_overlay(model)
-    end
-
-    # Overlay chỉ được đăng ký khi bật "Hiển thị kích thước khi chọn": SketchUp
-    # gọi overlay ở MỌI khung hình khi xoay/zoom.
-    def self.ensure_overlay(model)
-      return nil unless defined?(Sketchup::Overlay) && model
-      @overlays ||= {}
-      ov = @overlays[model.object_id]
-      unless ov
-        ov = HPOverlay.new
-        model.overlays.add(ov)
-        @overlays[model.object_id] = ov
-      end
-      ov
-    rescue StandardError => err
-      log_once("HP overlay: #{err.message}")
-      nil
     end
 
     # ================= Xóa kích thước =================
@@ -3876,6 +3828,10 @@ module HP
       end
       visit.call(model.entities)
       return UI.messagebox('Chưa có kích thước nào của HP Auto Dim.') if selected.empty? && extra.empty?
+      if all
+        ask = UI.messagebox("Xóa TẤT CẢ kích thước của HP Auto Dim ở mọi scene?\n(Có thể Undo bằng Ctrl+Z)", MB_YESNO)
+        return unless ask == IDYES
+      end
       leave_hp_groups(model)
       @updating = true
       model.start_operation('HP Xóa kích thước', true)
@@ -3899,62 +3855,121 @@ module HP
       @updating = false
     end
 
-    # ================= Cài đặt / Menu / Toolbar =================
+    # ================= Cài đặt (cửa sổ HtmlDialog) =================
+    SETTINGS_DEFAULTS = {
+      'auto_update' => 1,
+      'offset_mm' => 100.0, 'leg_mm' => 5.0, 'leg_len_mm' => 0.0,
+      'step_mm' => 80.0, 'stagger_mm' => 60.0, 'text_position' => 'center',
+      'thick_mm' => 18.0, 'cut_skip' => 1, 'cut_mode' => 'section', 'vis_only' => 1, 'lat_mm' => 100.0,
+      'obj_two_d' => 0, 'obj_inside' => 0, 'obj_inset_mm' => 50.0,
+      'max_dia_mm' => 100.0, 'hole_kw' => 'hole,drill,khoan', 'leaf_kw' => 'canh,door,cua,leaf'
+    }.freeze
+    # số đo (mm) và giá trị nhỏ nhất cho phép (nil = mọi số; :positive = lớn hơn 0)
+    SETTINGS_NUMBERS = {
+      'offset_mm' => nil, 'leg_mm' => 0, 'leg_len_mm' => 0, 'step_mm' => 0, 'stagger_mm' => 0,
+      'thick_mm' => 0, 'lat_mm' => 0, 'obj_inset_mm' => 0, 'max_dia_mm' => :positive
+    }.freeze
+    SETTINGS_FLAGS = %w[auto_update cut_skip vis_only obj_two_d obj_inside].freeze
+    SETTINGS_CHOICES = { 'text_position' => %w[center start end], 'cut_mode' => %w[section base] }.freeze
+    SETTINGS_TEXTS = %w[hole_kw leaf_kw].freeze
+
+    def self.current_settings
+      {
+        'auto_update' => auto_update? ? 1 : 0,
+        'offset_mm' => raw_offset_mm, 'leg_mm' => leg_mm, 'leg_len_mm' => leg_len_mm,
+        'step_mm' => step_mm, 'stagger_mm' => stagger_mm,
+        'text_position' => pref('text_position', 'center').to_s,
+        'thick_mm' => thick_mm, 'cut_skip' => cut_skip? ? 1 : 0, 'cut_mode' => cut_mode,
+        'vis_only' => vis_only? ? 1 : 0, 'lat_mm' => lat_mm,
+        'obj_two_d' => obj_two_d? ? 1 : 0, 'obj_inside' => obj_inside? ? 1 : 0, 'obj_inset_mm' => obj_inset_mm,
+        'max_dia_mm' => max_dia_mm,
+        'hole_kw' => pref('hole_kw', SETTINGS_DEFAULTS['hole_kw']).to_s,
+        'leaf_kw' => pref('leaf_kw', SETTINGS_DEFAULTS['leaf_kw']).to_s
+      }
+    end
+
+    # Kiểm tra toàn bộ giá trị trước khi ghi; trả về [giá trị chuẩn hoá, lỗi theo từng ô]
+    def self.validate_settings(input)
+      values = {}
+      errors = {}
+      SETTINGS_NUMBERS.each do |key, min|
+        raw = input[key].to_s.strip.tr(',', '.')
+        num = begin
+          Float(raw)
+        rescue ArgumentError, TypeError
+          nil
+        end
+        if num.nil? || !num.finite?
+          errors[key] = 'Nhập một số.'
+        elsif min == :positive && num <= 0
+          errors[key] = 'Phải lớn hơn 0.'
+        elsif min.is_a?(Numeric) && num < min
+          errors[key] = 'Không được âm.'
+        else
+          values[key] = num
+        end
+      end
+      SETTINGS_FLAGS.each { |key| values[key] = [1, '1', true, 'true'].include?(input[key]) ? 1 : 0 }
+      SETTINGS_CHOICES.each do |key, allowed|
+        v = input[key].to_s
+        values[key] = allowed.include?(v) ? v : SETTINGS_DEFAULTS[key]
+      end
+      SETTINGS_TEXTS.each { |key| values[key] = input[key].to_s.strip }
+      [values, errors]
+    end
+
+    def self.save_settings(input)
+      values, errors = validate_settings(input)
+      return errors unless errors.empty?
+      values.each { |key, v| set_pref(key, v) }
+      {}
+    end
+
     def self.settings
-      modes = ['Đúng mặt cắt', 'Từ đáy đối tượng (có dung sai ngang)']
-      text_modes = {'Giữa' => 'center', 'Ngoài đầu' => 'start', 'Ngoài cuối' => 'end'}
-      place_modes = ['Ngoài đối tượng', 'Trong đối tượng']
-      r = UI.inputbox(
-        ['Chân dim cách đối tượng (mm)', 'Khoảng hở giữa đối tượng và đầu chân dim (mm)',
-         'CHIỀU DÀI chân dim (mm, 0 = theo ô "Chân dim cách đối tượng")',
-         'Các dim sau cách dim trước (mm)', 'Dim ngắn hơn (mm) sẽ so le ra hàng ngoài',
-         'Vị trí chữ DIM',
-         'Độ dày ván (mm)', 'Dim cắt + Dim liên tiếp: bỏ đoạn độ dày',
-         'Dim cắt: chế độ tính',
-         'Dim cắt (từ đáy đối tượng): chỉ tính chi tiết nhìn thấy',
-         'Dim cắt (từ đáy đối tượng): dung sai ngang (mm)',
-         'Kích thước đối tượng: chỉ 2 chiều (bỏ chiều nhỏ nhất)',
-         'Kích thước đối tượng: vị trí dim',
-         'Kích thước đối tượng: offset vào trong (mm, khi đặt dim trong đối tượng)',
-         'Đường kính lỗ tối đa (mm)', 'Từ khóa tên Component lỗ (dấu phẩy)',
-         'Từ khóa tên CÁNH (dấu phẩy, không dấu)'],
-        [raw_offset_mm.to_s, leg_mm.to_s, leg_len_mm.to_s, step_mm.to_s, stagger_mm.to_s, text_modes.key(pref('text_position', 'center')) || 'Giữa',
-         thick_mm.to_s, cut_skip? ? 'Có' : 'Không', cut_mode == 'base' ? modes[1] : modes[0],
-         vis_only? ? 'Có' : 'Không', lat_mm.to_s, obj_two_d? ? 'Có' : 'Không',
-         obj_inside? ? place_modes[1] : place_modes[0], obj_inset_mm.to_s, max_dia_mm.to_s,
-         pref('hole_kw', 'hole,drill,khoan').to_s,
-         pref('leaf_kw', 'canh,door,cua,leaf').to_s],
-        ['', '', '', '', '', text_modes.keys.join('|'), '', 'Có|Không', modes.join('|'), 'Có|Không', '', 'Có|Không', place_modes.join('|'), '', '', '', ''],
-        'HP Auto Dim - Cài đặt')
-      return unless r
-      numeric_indices = [0, 1, 2, 3, 4, 6, 10, 13, 14]
-      begin
-        numeric_indices.each { |i| r[i] = Float(r[i]); raise ArgumentError unless r[i].finite? }
-        raise ArgumentError if [1, 2, 3, 4, 6, 10, 13].any? { |i| r[i] < 0 } || r[14] <= 0
-      rescue ArgumentError, TypeError
-        UI.messagebox('Cài đặt không hợp lệ: nhập số hữu hạn; khoảng hở, chiều dài, độ dày và offset không âm, đường kính lỗ lớn hơn 0.')
+      if @settings_dialog && @settings_dialog.visible?
+        @settings_dialog.bring_to_front
         return
       end
-      set_pref('offset_mm', r[0].to_f)
-      set_pref('leg_mm', r[1].to_f)
-      set_pref('leg_len_mm', r[2].to_f)
-      set_pref('step_mm', r[3].to_f)
-      set_pref('stagger_mm', r[4].to_f)
-      set_pref('text_position', text_modes.fetch(r[5], 'center'))
-      set_pref('thick_mm', r[6].to_f)
-      set_pref('cut_skip', r[7] == 'Có' ? 1 : 0)
-      set_pref('cut_mode', r[8] == modes[1] ? 'base' : 'section')
-      set_pref('vis_only', r[9] == 'Có' ? 1 : 0)
-      set_pref('lat_mm', r[10].to_f)
-      set_pref('obj_two_d', r[11] == 'Có' ? 1 : 0)
-      set_pref('obj_inside', r[12] == place_modes[1] ? 1 : 0)
-      set_pref('obj_inset_mm', r[13].to_f)
-      set_pref('max_dia_mm', r[14].to_f)
-      set_pref('hole_kw', r[15].to_s)
-      set_pref('leaf_kw', r[16].to_s)
-      model = Sketchup.active_model
+      dlg = UI::HtmlDialog.new(dialog_title: "#{PLUGIN_NAME} - Cài đặt", preferences_key: "#{PLUGIN_ID}_Settings",
+                               scrollable: true, resizable: true, width: 640, height: 780,
+                               min_width: 460, min_height: 420, style: UI::HtmlDialog::STYLE_DIALOG)
+      dlg.set_file(File.join(UI_DIR, 'settings.html'))
+      dlg.add_action_callback('ready') do |_ctx|
+        payload = { 'version' => PLUGIN_VERSION, 'values' => current_settings, 'defaults' => SETTINGS_DEFAULTS }
+        dlg.execute_script("HP.load(#{JSON.generate(payload)})")
+      end
+      dlg.add_action_callback('save') do |_ctx, json|
+        begin
+          before = [settings_fp, auto_update?]
+          errors = save_settings(JSON.parse(json.to_s))
+          if errors.empty?
+            dlg.close
+            settings_saved(Sketchup.active_model, before)
+          else
+            dlg.execute_script("HP.showErrors(#{JSON.generate(errors)})")
+          end
+        rescue StandardError => err
+          UI.messagebox("Lỗi lưu cài đặt: #{err.message}")
+        end
+      end
+      dlg.add_action_callback('cancel') { |_ctx| dlg.close }
+      dlg.set_on_closed { @settings_dialog = nil }
+      @settings_dialog = dlg
+      dlg.center
+      dlg.show
+    end
+
+    # Cài đặt đổi: vẽ lại dim của scene đang xem (nếu đang an toàn để sửa model)
+    def self.settings_saved(model, before)
+      return if model.nil?
+      return if before == [settings_fp, auto_update?]
       invalidate_tracking(model)
-      refresh_all(model, true)
+      if safe_to_update?(model, true)
+        refresh_all(model, true)
+      else
+        runtime(model)[:pending] = true
+        Sketchup.status_text = 'HP Auto Dim: cài đặt đã lưu; dim sẽ cập nhật khi xong thao tác đang dở.'
+      end
     end
 
     # ---- Kiểm tra hiệu năng: lag do plugin tính toán hay do số dim phải vẽ ----
@@ -3997,7 +4012,7 @@ module HP
         "Dim của HP: #{hp_dims}, đang hiển thị: #{shown}",
         "Tổng số dim trong model (kể cả dim vẽ tay/plugin khác): #{all_dims}",
         "Đang theo dõi thay đổi: #{state[:watchers].size} nhóm/component",
-        "Tự cập nhật: #{auto_update? ? 'Bật' : 'Tắt'}; Hiển thị kích thước khi chọn: #{info_on? ? 'Bật' : 'Tắt'}",
+        "Tự cập nhật: #{auto_update? ? 'Bật' : 'Tắt'}",
         "Cập nhật tự động: #{perf_text(refresh)}",
         "Kiểm tra định kỳ: #{perf_text(state[:perf][:poll])}"
       ]
@@ -4036,48 +4051,40 @@ module HP
 
     unless file_loaded?(__FILE__)
       c_chain = make_cmd('Dim liên tiếp', 'Click điểm 1, điểm 2, kéo ra đặt dim, rồi click các điểm tiếp theo (nối tiếp); Enter/Esc để xong', 'chain') { start_cont_tool }
+      c_cut   = make_cmd('Dim cắt', 'Click điểm đầu, điểm cuối, đặt dim: tự dim các khoảng cách giao cắt (đợt, vách, cánh...). Ctrl: cắt mặt trước / giữa chiều sâu', 'cut') { start_dim_tool(:cut) }
       c_obj   = make_cmd('Kích thước đối tượng', 'Chọn 1 hoặc nhiều đối tượng: tạo kích thước dài, rộng, cao của từng đối tượng', 'objdim') { run_obj }
-      c_pick  = make_cmd('Chọn dim', 'Click vào dim (kể cả trong nhóm) để chọn đúng dim đó và chỉnh sửa', 'pickdim') { start_pickdim }
-      c_cut   = make_cmd('Dim cắt', 'Click điểm đầu, điểm cuối, đặt dim: tự dim các khoảng cách giao cắt (đợt, phào...)', 'cut') { start_dim_tool(:cut) }
       c_holes = make_cmd('Kích thước cánh + tim lỗ', 'Tạo kích thước từng cánh, tim lỗ, so le', 'holes') { run_holes }
+      c_pick  = make_cmd('Chọn dim', 'Click vào dim (kể cả trong nhóm) để chọn đúng dim đó và chỉnh sửa', 'pickdim') { start_pickdim }
       c_probe = make_cmd('Đo nhanh', 'Rê chuột vào cạnh/mặt/chi tiết (kể cả group lồng sâu) để xem kích thước', 'inspect') { start_inspect }
-      c_info  = make_cmd('Hiển thị kích thước khi chọn', 'Bật/tắt hiển thị kích thước trực tiếp lên đối tượng được chọn', 'info') { toggle_info }
-      c_info.set_validation_proc { info_on? ? MF_CHECKED : MF_UNCHECKED }
-      c_upd   = make_cmd('Cập nhật kích thước', 'Cập nhật lại kích thước theo đối tượng hiện tại', 'update') { refresh_all(Sketchup.active_model, true) }
+      c_upd   = make_cmd('Cập nhật kích thước', 'Vẽ lại kích thước của scene đang xem theo đối tượng hiện tại', 'update') { manual_refresh(Sketchup.active_model) }
+      c_set   = make_cmd('Cài đặt', 'Khoảng cách, chân dim, độ dày ván, Dim cắt, kích thước đối tượng, nhận diện cánh và lỗ', 'settings') { settings }
       c_auto  = UI::Command.new('Tự động cập nhật khi đối tượng thay đổi') do
         set_pref('auto_update', auto_update? ? 0 : 1)
       end
       c_auto.set_validation_proc { auto_update? ? MF_CHECKED : MF_UNCHECKED }
-      c_clear = make_cmd('Xóa kích thước (scene hiện tại)', 'Xóa kích thước trong Tag của scene hiện tại', 'clear') { clear_dims(false) }
-      c_set   = make_cmd('Cài đặt', 'Cài đặt khoảng cách / độ dày / nhận diện cánh và lỗ', 'settings') { settings }
-
-      c_m1 = UI::Command.new('Dim cắt: đúng mặt cắt') { set_pref('cut_mode', 'section') }
-      c_m1.set_validation_proc { cut_mode == 'section' ? MF_CHECKED : MF_UNCHECKED }
-      c_m2 = UI::Command.new('Dim cắt: từ đáy đối tượng (dung sai ngang)') { set_pref('cut_mode', 'base') }
-      c_m2.set_validation_proc { cut_mode == 'base' ? MF_CHECKED : MF_UNCHECKED }
 
       menu = UI.menu('Extensions').add_submenu("#{PLUGIN_NAME} v#{PLUGIN_VERSION}")
-      menu.add_item(c_chain)
-      menu.add_item(c_cut)
-      menu.add_item(c_obj)
-      menu.add_item(c_pick)
-      menu.add_item(c_m1)
-      menu.add_item(c_m2)
-      menu.add_item(c_holes)
-      menu.add_item(c_probe)
-      menu.add_item(c_info)
+      [c_chain, c_cut, c_obj, c_holes].each { |c| menu.add_item(c) }
+      menu.add_separator
+      [c_pick, c_probe].each { |c| menu.add_item(c) }
       menu.add_separator
       menu.add_item(c_upd)
       menu.add_item(c_auto)
-      menu.add_item(c_clear)
-      menu.add_item('Xóa TẤT CẢ kích thước HP (mọi scene)') { clear_dims(true) }
+      menu.add_separator
+      manage = menu.add_submenu('Quản lý')
+      manage.add_item("Gom tag DIM vào thư mục #{TAG_FOLDER}") { organize_tags }
+      manage.add_item('Kiểm tra hiệu năng (lag)') { diagnose }
+      manage.add_separator
+      manage.add_item('Xóa TẤT CẢ kích thước HP (mọi scene)') { clear_dims(true) }
       menu.add_item(c_set)
-      menu.add_item("Gom tag DIM vào thư mục #{TAG_FOLDER}") { organize_tags }
-      menu.add_item('Kiểm tra hiệu năng (lag)') { diagnose }
       menu.add_item('Thông tin') { about }
 
       tb = UI::Toolbar.new('HP Auto Dim')
-      [c_chain, c_cut, c_obj, c_pick, c_holes, c_probe, c_info, c_upd, c_clear, c_set].each { |c| tb.add_item(c) }
+      [c_chain, c_cut, c_obj, c_holes].each { |c| tb.add_item(c) }
+      tb.add_separator
+      [c_pick, c_probe].each { |c| tb.add_item(c) }
+      tb.add_separator
+      [c_upd, c_set].each { |c| tb.add_item(c) }
       tb.restore
       tb.show
 

@@ -1,3 +1,35 @@
+HP AUTO DIM 2.17.0
+
+Giao diện:
+- Bảng Cài đặt mới: cửa sổ chia nhóm (Cập nhật tự động, Đường dim và chân dim,
+  Dim cắt và Dim liên tiếp, Kích thước đối tượng, Kích thước cánh và tim lỗ),
+  có giải thích từng mục, báo lỗi ngay ô nhập sai, nút Khôi phục mặc định.
+  Có thể nhập số thập phân bằng dấu phẩy (18,5).
+- Bỏ chức năng "Hiển thị kích thước khi chọn" và "Xóa kích thước (scene hiện
+  tại)". Lệnh "Xóa TẤT CẢ kích thước HP" chuyển vào menu Quản lý và hỏi lại
+  trước khi xóa.
+- Thanh công cụ: Dim liên tiếp, Dim cắt, Kích thước đối tượng, Cánh + tim lỗ |
+  Chọn dim, Đo nhanh | Cập nhật kích thước, Cài đặt.
+- Menu gọn hơn; các lệnh ít dùng nằm trong menu con "Quản lý".
+
+An toàn cho file:
+- Không tự sửa model khi đang có một thao tác chưa kết thúc (của công cụ
+  SketchUp như Move/Push-Pull hoặc của plugin khác).
+- Dim được cập nhật ngay sau khi xong một lần Move/Push-Pull (không cần quay
+  về công cụ Chọn), nhưng không bao giờ chen vào giữa thao tác.
+- Không chuyển tag vào thư mục trong lúc tự cập nhật; không ghi dữ liệu lên
+  thư mục tag.
+- Không để lại nhóm dim rỗng.
+- Bỏ lớp overlay "kích thước khi chọn" (không còn đăng ký overlay nào).
+
+Sửa lỗi dim khi thay đổi đối tượng:
+- Dời cả đối tượng lẫn nhóm dim cùng lúc: dim không còn bị lệch gấp đôi.
+- Copy đối tượng cùng nhóm dim rồi xóa nhóm gốc: bản copy không còn bị coi là
+  nhóm của bộ dim.
+- Thay đổi bên trong group mà SketchUp không báo: vẫn nhận ra nhờ so cả hộp bao.
+- Nút "Cập nhật kích thước": nếu đang có thao tác dở hoặc đang mở group thì
+  báo để hoàn tất trước, không vẽ dim sai chỗ.
+
 HP AUTO DIM 2.16.7
 
 Sửa lỗi DIM nhảy lung tung:
@@ -85,7 +117,7 @@ Sửa lỗi:
 
 HP AUTO DIM 2.16.1 (bản tối ưu hiệu năng, dựa trên 2.16.0)
 
-Cài đặt: Extension Manager > Install Extension > chọn HP_AutoDim_v2.16.7.rbz,
+Cài đặt: Extension Manager > Install Extension > chọn HP_AutoDim_v2.17.0.rbz,
 rồi khởi động lại SketchUp. Dữ liệu DIM của các model cũ dùng tiếp được.
 
 Tối ưu chống giật/đơ trong 2.16.1:

@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HP Auto Dim - Cài đặt</title>
+<style>
+  :root {
+    --bg: #f3f4f6;
+    --card: #ffffff;
+    --line: #e2e5ea;
+    --text: #1f2933;
+    --muted: #6b7380;
+    --accent: #1f6fd1;
+    --accent-dark: #185bb0;
+    --accent-soft: #e8f1fc;
+    --error: #c62828;
+    --error-soft: #fdecea;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 16px 20px 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  main { flex: 1; overflow-y: auto; padding: 14px 20px 8px; }
+  section {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin-bottom: 12px;
+  }
+  section h2 {
+    margin: 0;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--line);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 14px;
+    align-items: center;
+    padding: 9px 14px;
+  }
+  .row + .row { border-top: 1px solid #f0f1f4; }
+  .row.wide { grid-template-columns: 1fr; }
+  .row.disabled .label, .row.disabled .hint { opacity: .45; }
+  .label { font-weight: 500; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .control { justify-self: end; display: flex; justify-content: flex-end; }
+  .row.wide .control { justify-self: stretch; width: 100%; }
+  .num {
+    display: flex;
+    align-items: center;
+    width: 130px;
+    border: 1px solid #c9ced6;
+    border-radius: 6px;
+    background: #fff;
+    overflow: hidden;
+  }
+  .num:focus-within, .text:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .num input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    padding: 6px 8px;
+    font: inherit;
+    text-align: right;
+    background: transparent;
+  }
+  .num span { padding: 0 8px; color: var(--muted); background: #f6f7f9; align-self: stretch; display: flex; align-items: center; border-left: 1px solid #e5e8ec; }
+  .text {
+    width: 100%;
+    border: 1px solid #c9ced6;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font: inherit;
+    outline: 0;
+  }
+  .row.invalid .num, .row.invalid .text { border-color: var(--error); box-shadow: 0 0 0 3px var(--error-soft); }
+  .err { grid-column: 1 / -1; color: var(--error); font-size: 12px; display: none; }
+  .row.invalid .err { display: block; }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid #c9ced6; border-radius: 6px; overflow: hidden; }
+  .seg label { cursor: pointer; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span { display: block; padding: 5px 10px; white-space: nowrap; }
+  .seg label + label span { border-left: 1px solid #c9ced6; }
+  .seg input:checked + span { background: var(--accent); color: #fff; }
+  .seg input:focus-visible + span { box-shadow: inset 0 0 0 2px var(--accent-dark); }
+  .switch { position: relative; width: 40px; height: 22px; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch i {
+    position: absolute; inset: 0; border-radius: 22px; background: #c3c9d1; cursor: pointer; transition: background .15s;
+  }
+  .switch i::after {
+    content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25);
+  }
+  .switch input:checked + i { background: var(--accent); }
+  .switch input:checked + i::after { transform: translateX(18px); }
+  .switch input:focus-visible + i { box-shadow: 0 0 0 3px var(--accent-soft); }
+  .row.disabled .control { opacity: .45; pointer-events: none; }
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 20px;
+    background: var(--card);
+    border-top: 1px solid var(--line);
+  }
+  footer .spacer { flex: 1; }
+  button {
+    font: inherit;
+    border-radius: 6px;
+    padding: 7px 16px;
+    cursor: pointer;
+    border: 1px solid #c9ced6;
+    background: #fff;
+    color: var(--text);
+  }
+  button:hover { background: #f4f6f8; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 90px; }
+  button.primary:hover { background: var(--accent-dark); }
+  button.link { border: 0; background: none; color: var(--accent); padding: 7px 4px; }
+  button.link:hover { text-decoration: underline; background: none; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #summary { color: var(--error); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cài đặt HP Auto Dim</h1>
+  <p id="version">Thay đổi được áp dụng cho các dim của scene đang xem sau khi bấm Lưu.</p>
+</header>
+
+<main id="form">
+  <section>
+    <h2>Cập nhật tự động</h2>
+    <div class="row" data-key="auto_update" data-type="flag">
+      <div>
+        <div class="label">Tự động cập nhật dim khi đối tượng thay đổi</div>
+        <div class="hint">Tắt nếu muốn plugin không tự sửa file. Khi tắt, bấm nút "Cập nhật kích thước" để vẽ lại dim.</div>
+      </div>
+      <div class="control"><label class="switch"><input type="checkbox"><i></i></label></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Đường dim và chân dim</h2>
+    <div class="row" data-key="offset_mm" data-type="number">
+      <div><div class="label">Chân dim cách đối tượng</div><div class="hint">Khoảng cách từ mép đối tượng tới đường dim.</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row" data-key="leg_mm" data-type="number">
+      <div><div class="label">Khoảng hở chân dim</div><div class="hint">Khoảng trống giữa đối tượng và đầu chân dim.</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row" data-key="leg_len_mm" data-type="number">
+      <div><div class="label">Chiều dài chân dim</div><div class="hint">0 = theo "Chân dim cách đối tượng".</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row" data-key="step_mm" data-type="number">
+      <div><div class="label">Các hàng dim cách nhau</div><div class="hint">Khoảng cách giữa hàng dim sau và hàng dim trước.</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row" data-key="stagger_mm" data-type="number">
+      <div><div class="label">Dim ngắn hơn sẽ so le</div><div class="hint">Đoạn dim ngắn hơn giá trị này được đẩy ra hàng ngoài để chữ không đè nhau.</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row" data-key="text_position" data-type="choice">
+      <div><div class="label">Vị trí chữ dim</div></div>
+      <div class="control">
+        <div class="seg">
+          <label><input type="radio" name="text_position" value="start"><span>Ngoài đầu</span></label>
+          <label><input type="radio" name="text_position" value="center"><span>Giữa</span></label>
+          <label><input type="radio" name="text_position" value="end"><span>Ngoài cuối</span></label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Dim cắt và Dim liên tiếp</h2>
+    <div class="row" data-key="thick_mm" data-type="number">
+      <div><div class="label">Độ dày ván</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row" data-key="cut_skip" data-type="flag">
+      <div><div class="label">Bỏ các đoạn bằng độ dày ván</div><div class="hint">Không dim các đoạn ngắn hơn hoặc bằng độ dày ván (bề dày tấm).</div></div>
+      <div class="control"><label class="switch"><input type="checkbox"><i></i></label></div>
+    </div>
+    <div class="row" data-key="cut_mode" data-type="choice">
+      <div><div class="label">Cách tính Dim cắt</div><div class="hint">Trong công cụ Dim cắt, phím Tab cũng đổi được cách tính.</div></div>
+      <div class="control">
+        <div class="seg">
+          <label><input type="radio" name="cut_mode" value="section"><span>Đúng mặt cắt</span></label>
+          <label><input type="radio" name="cut_mode" value="base"><span>Từ đáy đối tượng</span></label>
+        </div>
+      </div>
+    </div>
+    <div class="row" data-key="vis_only" data-type="flag" data-when="cut_mode=base">
+      <div><div class="label">Chỉ tính chi tiết nhìn thấy</div><div class="hint">Áp dụng khi tính "Từ đáy đối tượng".</div></div>
+      <div class="control"><label class="switch"><input type="checkbox"><i></i></label></div>
+    </div>
+    <div class="row" data-key="lat_mm" data-type="number" data-when="cut_mode=base">
+      <div><div class="label">Dung sai ngang</div><div class="hint">Áp dụng khi tính "Từ đáy đối tượng": lấy thêm chi tiết nằm lệch khỏi đường cắt trong khoảng này.</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Kích thước đối tượng</h2>
+    <div class="row" data-key="obj_two_d" data-type="flag">
+      <div><div class="label">Chỉ dim 2 chiều</div><div class="hint">Bỏ chiều nhỏ nhất (độ dày) của mỗi đối tượng.</div></div>
+      <div class="control"><label class="switch"><input type="checkbox"><i></i></label></div>
+    </div>
+    <div class="row" data-key="obj_inside" data-type="choice">
+      <div><div class="label">Vị trí dim</div><div class="hint">"Trong đối tượng": dim nằm trên mặt hướng về phía bạn nhìn lúc tạo dim.</div></div>
+      <div class="control">
+        <div class="seg">
+          <label><input type="radio" name="obj_inside" value="0"><span>Ngoài đối tượng</span></label>
+          <label><input type="radio" name="obj_inside" value="1"><span>Trong đối tượng</span></label>
+        </div>
+      </div>
+    </div>
+    <div class="row" data-key="obj_inset_mm" data-type="number" data-when="obj_inside=1">
+      <div><div class="label">Offset vào trong</div><div class="hint">Khoảng cách từ mép đối tượng vào đường dim (tối đa nửa bề rộng mặt).</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Kích thước cánh và tim lỗ</h2>
+    <div class="row" data-key="max_dia_mm" data-type="number">
+      <div><div class="label">Đường kính lỗ tối đa</div><div class="hint">Vòng tròn lớn hơn giá trị này không được coi là lỗ.</div></div>
+      <div class="control"><div class="num"><input type="text" inputmode="decimal"><span>mm</span></div></div>
+      <div class="err"></div>
+    </div>
+    <div class="row wide" data-key="hole_kw" data-type="text">
+      <div><div class="label">Từ khóa tên component lỗ</div><div class="hint">Cách nhau bằng dấu phẩy, ví dụ: hole, drill, khoan</div></div>
+      <div class="control"><input class="text" type="text" spellcheck="false"></div>
+    </div>
+    <div class="row wide" data-key="leaf_kw" data-type="text">
+      <div><div class="label">Từ khóa tên cánh</div><div class="hint">Viết không dấu, cách nhau bằng dấu phẩy, ví dụ: canh, door, cua, leaf</div></div>
+      <div class="control"><input class="text" type="text" spellcheck="false"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <button type="button" class="link" id="reset">Khôi phục mặc định</button>
+  <span id="summary"></span>
+  <span class="spacer"></span>
+  <button type="button" id="cancel">Hủy</button>
+  <button type="button" class="primary" id="save">Lưu</button>
+</footer>
+
+<script>
+(function () {
+  // Giới hạn giống phía Ruby: null = mọi số, 0 = không âm, "positive" = lớn hơn 0.
+  var LIMITS = {
+    offset_mm: null, leg_mm: 0, leg_len_mm: 0, step_mm: 0, stagger_mm: 0,
+    thick_mm: 0, lat_mm: 0, obj_inset_mm: 0, max_dia_mm: "positive"
+  };
+  var defaults = {};
+  var rows = Array.prototype.slice.call(document.querySelectorAll(".row[data-key]"));
+
+  function rowOf(key) { return document.querySelector('.row[data-key="' + key + '"]'); }
+
+  function formatNumber(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return String(v);
+    return String(Math.round(n * 1000) / 1000);
+  }
+
+  function setValue(row, value) {
+    var type = row.dataset.type;
+    if (type === "flag") {
+      row.querySelector("input").checked = Number(value) === 1;
+    } else if (type === "choice") {
+      var radios = row.querySelectorAll("input[type=radio]");
+      for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === String(value);
+    } else if (type === "number") {
+      row.querySelector("input").value = formatNumber(value);
+    } else {
+      row.querySelector("input").value = value == null ? "" : value;
+    }
+  }
+
+  function getValue(row) {
+    var type = row.dataset.type;
+    if (type === "flag") return row.querySelector("input").checked ? 1 : 0;
+    if (type === "choice") {
+      var c = row.querySelector("input[type=radio]:checked");
+      return c ? c.value : "";
+    }
+    return row.querySelector("input").value;
+  }
+
+  function collect() {
+    var out = {};
+    rows.forEach(function (row) { out[row.dataset.key] = getValue(row); });
+    return out;
+  }
+
+  function fill(values) {
+    rows.forEach(function (row) {
+      if (Object.prototype.hasOwnProperty.call(values, row.dataset.key)) setValue(row, values[row.dataset.key]);
+    });
+    clearErrors();
+    refreshDependencies();
+  }
+
+  function refreshDependencies() {
+    var values = collect();
+    rows.forEach(function (row) {
+      var when = row.dataset.when;
+      if (!when) return;
+      var parts = when.split("=");
+      var on = String(values[parts[0]]) === parts[1];
+      row.classList.toggle("disabled", !on);
+      var inputs = row.querySelectorAll("input");
+      for (var i = 0; i < inputs.length; i++) inputs[i].disabled = !on;
+    });
+  }
+
+  function clearErrors() {
+    rows.forEach(function (row) { row.classList.remove("invalid"); });
+    document.getElementById("summary").textContent = "";
+  }
+
+  function showErrors(errors) {
+    clearErrors();
+    var first = null;
+    Object.keys(errors).forEach(function (key) {
+      var row = rowOf(key);
+      if (!row) return;
+      row.classList.add("invalid");
+      var err = row.querySelector(".err");
+      if (err) err.textContent = errors[key];
+      if (!first) first = row;
+    });
+    if (first) {
+      document.getElementById("summary").textContent = "Có ô chưa hợp lệ, vui lòng sửa lại.";
+      first.scrollIntoView({ block: "center" });
+      var input = first.querySelector("input");
+      if (input) input.focus();
+    }
+  }
+
+  function validate(values) {
+    var errors = {};
+    Object.keys(LIMITS).forEach(function (key) {
+      var raw = String(values[key]).trim().replace(",", ".");
+      var n = raw === "" ? NaN : Number(raw);
+      if (!isFinite(n)) errors[key] = "Nhập một số.";
+      else if (LIMITS[key] === "positive" && n <= 0) errors[key] = "Phải lớn hơn 0.";
+      else if (LIMITS[key] === 0 && n < 0) errors[key] = "Không được âm.";
+    });
+    return errors;
+  }
+
+  function call(name, arg) {
+    if (window.sketchup && typeof window.sketchup[name] === "function") {
+      if (arg === undefined) window.sketchup[name]();
+      else window.sketchup[name](arg);
+    }
+  }
+
+  function save() {
+    var values = collect();
+    var errors = validate(values);
+    if (Object.keys(errors).length) { showErrors(errors); return; }
+    clearErrors();
+    call("save", JSON.stringify(values));
+  }
+
+  window.HP = {
+    load: function (payload) {
+      defaults = payload.defaults || {};
+      if (payload.version) {
+        document.getElementById("version").textContent =
+          "Phiên bản " + payload.version + " · Thay đổi được áp dụng cho các dim của scene đang xem sau khi bấm Lưu.";
+      }
+      fill(payload.values || {});
+    },
+    showErrors: showErrors
+  };
+
+  document.getElementById("form").addEventListener("change", refreshDependencies);
+  document.getElementById("form").addEventListener("input", function (e) {
+    var row = e.target.closest(".row");
+    if (row) row.classList.remove("invalid");
+  });
+  document.getElementById("save").addEventListener("click", save);
+  document.getElementById("cancel").addEventListener("click", function () { call("cancel"); });
+  document.getElementById("reset").addEventListener("click", function () { fill(defaults); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && e.target.tagName !== "BUTTON") { e.preventDefault(); save(); }
+    else if (e.key === "Escape") { e.preventDefault(); call("cancel"); }
+  });
+  document.addEventListener("DOMContentLoaded", function () { call("ready"); });
+  if (document.readyState !== "loading") call("ready");
+})();
+</script>
+</body>
+</html>

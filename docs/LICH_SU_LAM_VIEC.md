@@ -1,10 +1,10 @@
-# Lịch sử làm việc: HP Auto Dim 2.16.0 → 2.16.7
+# Lịch sử làm việc: HP Auto Dim 2.16.0 → 2.17.0
 
 Ghi lại các vấn đề người dùng gặp, nguyên nhân tìm được, cách đã sửa và cách đã kiểm tra, để phiên làm việc sau có thể làm tiếp.
 
 ## Cách đã kiểm tra
 
-Không có SketchUp thật trong môi trường làm việc. Mọi thay đổi được kiểm tra bằng một bộ giả lập SketchUp Ruby API (viết riêng, không nằm trong repo) chạy trên Ruby 3.2 và 3.3:
+Không có SketchUp thật trong môi trường làm việc. Mọi thay đổi được kiểm tra bằng một bộ giả lập SketchUp Ruby API chạy trên Ruby 3.2 và 3.3. Từ 2.17.0 bộ giả lập và các ca kiểm tra nằm trong `test/` (`ruby test/run_all.rb`); trước đó bộ giả lập chỉ nằm trên máy làm việc và đã mất:
 
 - So sánh bản gốc 2.16.0 với bản mới: kích thước dim tạo ra phải giống hệt.
 - Kịch bản cho từng lỗi: dim cắt ở scene Front, xóa dim rồi đổi kích thước, Undo, đang dùng Move, đang mở group, copy nhóm dim, thư mục tag, group lớn to ra…
@@ -58,14 +58,25 @@ Phân tích file người dùng ("A TUYẾN P NGỦ", SketchUp 2023, 55 bộ dim
 
 File đó còn dữ liệu của plugin HP khác (`HPScene4`, `HP_LayoutV4`). Nếu HPScene4 xoay/dời đối tượng khi tạo scene, dim cũng sẽ cập nhật theo vị trí mới.
 
+### 8. Giao diện mới, vẫn còn bug file và dim lỗi khi thay đổi đối tượng (2.17.0)
+Người dùng yêu cầu bỏ 2 nút "Hiển thị kích thước khi chọn" và "Xóa kích thước (scene hiện tại)", làm lại giao diện và bảng Cài đặt; vẫn gặp bug file và dim lỗi khi thay đổi đối tượng.
+- Bỏ hẳn tính năng hiển thị kích thước khi chọn (cả lớp `Sketchup::Overlay`) và lệnh xóa dim của scene hiện tại; "Xóa TẤT CẢ" vào menu con Quản lý và hỏi lại.
+- Bảng Cài đặt là `UI::HtmlDialog` (`ui/settings.html`), kiểm tra giá trị cả ở giao diện lẫn Ruby (`validate_settings`); mặc định trong `SETTINGS_DEFAULTS`.
+- **Bug file:** bản cũ chỉ chặn theo tên công cụ, vẫn có thể tự sửa model khi một thao tác khác đang mở dở (plugin khác, hoặc công cụ native giữa hai click). Giờ theo dõi `onTransactionStart/Commit/Abort/Empty` (`op_open`) và trạng thái công cụ qua `ToolsObserver` (`tool_state`); chỉ sửa khi không có thao tác mở, không mở group, công cụ ở trạng thái nghỉ, không phải công cụ Ruby (`safe_to_update?`). Nhờ vậy dim cập nhật ngay sau khi Move xong mà không cần về công cụ Chọn.
+- Không chuyển tag vào thư mục và không ghi thuộc tính lên `LayerFolder` trong lúc tự cập nhật; không để lại nhóm dim rỗng (`drop_if_empty`).
+- **Dim lỗi khi thay đổi đối tượng:** bản 2.16.6–2.16.7 vẽ lại vào nhóm dim cũ kể cả khi nhóm đã bị dời (người dùng dời cả tủ lẫn dim) nên dim lệch gấp đôi. Giờ chỉ dùng lại nhóm khi `transformation.identity?` (`reusable_group?`).
+- Nhóm gốc bị xóa nhưng còn bản copy: bộ dim coi như đã xóa (`owned_items`).
+- Dấu vân tay của đối tượng được dim gồm cả hộp bao, để bắt thay đổi mà observer không báo.
+- Nút "Cập nhật kích thước" (`manual_refresh`) báo người dùng hoàn tất thao tác / thoát group trước nếu chưa an toàn.
+
 ## Hạn chế đã biết
 
-- Dim không cập nhật ngay khi đang ở công cụ Move hay đang mở group; cập nhật khoảng 1–3 giây sau khi về công cụ Chọn hoặc thoát group.
+- Dim không cập nhật khi đang kéo dở (Move, Push/Pull…), đang mở group, hoặc đang dùng công cụ của plugin (kể cả công cụ dim của HP Auto Dim); cập nhật khoảng 1–3 giây sau khi xong.
 - Sau Undo, dim không tự cập nhật cho đến lần sửa tiếp theo.
 - Dim cắt chế độ "từ đáy đối tượng" + "chỉ tính chi tiết nhìn thấy": vật che khuất đặt xa đường cắt không tự kích hoạt cập nhật; bấm "Cập nhật kích thước".
 - Điểm neo không gắn chi tiết nào (chỉ có hộp bao) không tự về vị trí cũ nếu đã bị nhảy trước khi cài 2.16.7.
 
 ## Gợi ý cho lần sau
 
-- Đưa bộ giả lập SketchUp API vào repo (`test/`) để chạy lại các kịch bản.
-- Nghiệm thu trên SketchUp 2026 với model thật.
+- Nghiệm thu trên SketchUp thật (người dùng đang dùng SketchUp 2023.0.419; nên cập nhật bản vá 2023 mới nhất).
+- Nếu vẫn còn bug file: cần biết hiện tượng cụ thể (cửa sổ BugSplat, thông báo khi mở/lưu file, kết quả Fix Problems) và nội dung Ruby Console.
