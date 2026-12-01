@@ -1,3 +1,18 @@
+HP AUTO DIM 2.17.1
+
+Sửa lỗi dim nhảy về gốc toạ độ:
+- Nguyên nhân: tạo dim khi tủ/giường đang nằm ngoài cùng, sau đó tủ được gom
+  vào một group/component mới (Make Group, hoặc plugin khác). Plugin chỉ cộng
+  vị trí của tủ BÊN TRONG group mới, quên vị trí của chính group đó, nên điểm
+  dim bị kéo về phía gốc toạ độ (đoạn dim dài hàng chục mét).
+- Giờ mỗi điểm dim được tính bằng cách lần ngược từ chi tiết lên MỌI cấp group
+  cha hiện tại. Gom tủ vào group, lồng nhiều cấp, tách ra lại (explode), dời cả
+  group cha... dim vẫn đúng chỗ. Áp dụng cho Dim liên tiếp, Dim cắt, Kích thước
+  đối tượng, Kích thước cánh + tim lỗ.
+- Component dùng nhiều lần: điểm dim vẫn bám đúng bản đã chọn.
+- Chỉ dời group cha (tủ bên trong không đổi) cũng làm dim cập nhật.
+- DIM đã bị nhảy trong file cũ: mở từng scene, bấm "Cập nhật kích thước".
+
 HP AUTO DIM 2.17.0
 
 Giao diện:
@@ -117,7 +132,7 @@ Sửa lỗi:
 
 HP AUTO DIM 2.16.1 (bản tối ưu hiệu năng, dựa trên 2.16.0)
 
-Cài đặt: Extension Manager > Install Extension > chọn HP_AutoDim_v2.17.0.rbz,
+Cài đặt: Extension Manager > Install Extension > chọn HP_AutoDim_v2.17.1.rbz,
 rồi khởi động lại SketchUp. Dữ liệu DIM của các model cũ dùng tiếp được.
 
 Tối ưu chống giật/đơ trong 2.16.1:

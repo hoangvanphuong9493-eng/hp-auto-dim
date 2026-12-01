@@ -2,12 +2,12 @@
 
 Plugin SketchUp tạo kích thước (DIM) tự động cho đồ nội thất: Dim liên tiếp, Dim cắt, kích thước đối tượng, kích thước cánh + tim lỗ, đo nhanh. Kích thước nằm trong thư mục tag **HP DIM**, mỗi scene một tag riêng, và tự cập nhật khi đối tượng thay đổi.
 
-- Phiên bản hiện tại: **2.17.0**
+- Phiên bản hiện tại: **2.17.1**
 - Yêu cầu: SketchUp 2020 trở lên (Windows/macOS). Thư mục tag cần SketchUp 2021+.
 
 ## Cài đặt
 
-1. Tải file [`dist/HP_AutoDim_v2.17.0.rbz`](dist/HP_AutoDim_v2.17.0.rbz). Bản trước (2.16.7) vẫn nằm trong `dist/` nếu cần quay lại.
+1. Tải file [`dist/HP_AutoDim_v2.17.1.rbz`](dist/HP_AutoDim_v2.17.1.rbz). Các bản trước vẫn nằm trong `dist/` nếu cần quay lại.
 2. Trong SketchUp: **Extension Manager > Install Extension**, chọn file `.rbz`.
 3. **Khởi động lại SketchUp.**
 
@@ -22,7 +22,7 @@ Plugin chưa được ký số. Nếu SketchUp không nạp plugin, vào **Exten
 | `src/hp_auto_dim/tracking.rb` | Theo dõi thay đổi model, cache, tra cứu entity |
 | `src/hp_auto_dim/ui/settings.html` | Cửa sổ Cài đặt |
 | `src/hp_auto_dim/icons/` | Icon thanh công cụ |
-| `src/hp_auto_dim/README_2.17.0.txt` | Ghi chú phiên bản đi kèm gói cài |
+| `src/hp_auto_dim/README_2.17.1.txt` | Ghi chú phiên bản đi kèm gói cài |
 | `dist/` | File `.rbz` đã đóng gói |
 | `scripts/build_rbz.sh` | Đóng gói `src/` thành `dist/HP_AutoDim_v<phiên bản>.rbz` |
 | `docs/LICH_SU_LAM_VIEC.md` | Quá trình sửa lỗi, nguyên nhân, cách kiểm tra |
@@ -60,10 +60,11 @@ Trong công cụ Dim cắt: **Tab** đổi chế độ tính, **Ctrl** (Mac: Opt
 
 ## Lịch sử phiên bản
 
-Chi tiết từng bản nằm trong [`src/hp_auto_dim/README_2.17.0.txt`](src/hp_auto_dim/README_2.17.0.txt). Tóm tắt:
+Chi tiết từng bản nằm trong [`src/hp_auto_dim/README_2.17.1.txt`](src/hp_auto_dim/README_2.17.1.txt). Tóm tắt:
 
 | Bản | Nội dung chính |
 |---|---|
+| 2.17.1 | Sửa dim nhảy về gốc toạ độ khi tủ được gom vào group mới sau khi đã dim |
 | 2.17.0 | Bảng Cài đặt mới; bỏ "Hiển thị kích thước khi chọn" và "Xóa kích thước (scene hiện tại)"; không tự sửa model khi có thao tác dở; sửa dim lệch khi dời cả tủ lẫn nhóm dim |
 | 2.16.7 | Sửa lỗi dim nhảy lung tung khi sửa đồ trong group lớn |
 | 2.16.6 | Chặn các tình huống làm hỏng file; Dim cắt dim được mặt trước cánh ở scene Front |

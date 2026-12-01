@@ -6,11 +6,11 @@ module HP
   module AutoDim
     PLUGIN_ID      = 'HP_AutoDim'.freeze
     PLUGIN_NAME    = 'HP Auto Dim'.freeze
-    PLUGIN_VERSION = '2.17.0'.freeze
+    PLUGIN_VERSION = '2.17.1'.freeze
 
     unless file_loaded?(__FILE__)
       if Sketchup.version.to_i < 20
-        UI.messagebox('HP Auto Dim 2.17.0 yêu cầu SketchUp 2020 trở lên.')
+        UI.messagebox('HP Auto Dim 2.17.1 yêu cầu SketchUp 2020 trở lên.')
       else
         ex = SketchupExtension.new(PLUGIN_NAME, 'hp_auto_dim/main')
         ex.version     = PLUGIN_VERSION

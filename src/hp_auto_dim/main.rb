@@ -436,10 +436,10 @@ module HP
         vs = [vx, vy, vz].sort_by { |v| v.length.to_f }
         [o, vs[1], vs[2], vs[0].length.to_f]
       when Sketchup::Face
-        pts  = e.vertices.map(&:position)
+        pts  = e.vertices.map { |vx| ptr * vx.position }
         edge = e.edges.max_by { |x| x.length.to_f }
-        u = edge.line[1].normalize
-        n = e.normal
+        u = (ptr * edge.line[1]).normalize
+        n = (ptr * e.normal).normalize
         v = n.cross(u).normalize
         us = pts.map { |p| (p - ORIGIN).dot(u).to_f }
         vs = pts.map { |p| (p - ORIGIN).dot(v).to_f }
@@ -453,10 +453,10 @@ module HP
 
     def self.corners_of(e)
       if e.is_a?(Sketchup::Face)
-        e.vertices.map(&:position)
+        e.vertices.map { |v| pre_tr(e) * v.position }
       else
         bb = e.definition.bounds
-        t  = e.transformation
+        t  = pre_tr(e) * e.transformation
         (0..7).map { |i| t * bb.corner(i) }
       end
     end
@@ -464,7 +464,7 @@ module HP
     def self.box_of(e)
       bb = e.definition.bounds
       return nil if bb.empty?
-      t  = e.transformation
+      t  = pre_tr(e) * e.transformation
       p0 = bb.min
       o  = t * p0
       vx = (t * Geom::Point3d.new(bb.max.x, p0.y, p0.z)) - o
@@ -651,15 +651,15 @@ module HP
       kwl = leaf_kw
       sel.each do |e|
         if e.is_a?(Sketchup::Face) || name_match?(e, kwl)
-          leaves << { e: e, tr: IDENTITY_TR }
+          leaves << { e: e, tr: pre_tr(e) }
           next
         end
-        t  = e.transformation
+        t  = pre_tr(e) * e.transformation
         n0 = leaves.size
         gather(e.definition.entities, t, pool, stp)
         collect_by_name(e.definition.entities, t, kwl, leaves, pool, stp)
         collect_by_owner(e.definition.entities, t, leaves, pool, stp) if leaves.size == n0
-        leaves << { e: e, tr: IDENTITY_TR } if leaves.size == n0
+        leaves << { e: e, tr: pre_tr(e) } if leaves.size == n0
       end
       [leaves, pool]
     end
@@ -1031,7 +1031,7 @@ module HP
       items = []
       sel.each do |e|
         if e.is_a?(Sketchup::Face)
-          f = frame_of(e)
+          f = frame_of(e, pre_tr(e))
           items << { o: f[0], vecs: [f[1], f[2]] } if f
         else
           bx = box_of(e)
@@ -1179,6 +1179,83 @@ module HP
       t
     end
 
+    # ---- Toạ độ thế giới của nơi đang chứa một entity ----
+    # Điểm dim lưu theo chi tiết. Nếu sau đó chi tiết được gom vào group /
+    # component khác (Make Group, plugin khác...), phải cộng thêm biến đổi của
+    # các cấp cha MỚI; trước đây chỉ dùng đường dẫn lúc tạo dim nên điểm dim bị
+    # kéo về phía gốc toạ độ. Lần ngược từ owner (Model hoặc definition) lên.
+    # hints: instance đã biết nằm trên đường dẫn (chọn đúng bản khi component có
+    # nhiều bản); near + local: chọn bản đặt điểm local gần vị trí near nhất.
+    def self.owner_world_tr(owner, hints = [], near = nil, local = nil, depth = 0)
+      return IDENTITY_TR if owner.nil? || owner.is_a?(Sketchup::Model)
+      return nil unless owner.is_a?(Sketchup::ComponentDefinition) && depth < 30
+      insts = owner.instances.select(&:valid?)
+      return nil if insts.empty?
+      pick = insts.find { |i| hints.include?(i) } || (insts.size == 1 ? insts.first : nil)
+      if pick
+        t = owner_world_tr(pick.parent, hints, near, local && pick.transformation * local, depth + 1)
+        return t && t * pick.transformation
+      end
+      best = nil
+      insts.first(50).each do |i|
+        t = owner_world_tr(i.parent, hints, nil, nil, depth + 1)
+        next unless t
+        w = t * i.transformation
+        d = near && local ? (w * local).distance(near).to_f : 0.0
+        best = [d, w] if best.nil? || d < best[0]
+      end
+      best && best[1]
+    end
+
+    # biến đổi ra toạ độ thế giới của chính instance (gồm mọi cấp cha hiện tại)
+    def self.world_tr_of(inst, hints = [], near = nil, local = nil)
+      t = owner_world_tr(inst.parent, hints, near, local && inst.transformation * local)
+      t && t * inst.transformation
+    end
+
+    # hộp bao của instance trong toạ độ thế giới
+    def self.world_bounds(inst)
+      t = owner_world_tr(inst.parent)
+      bb = inst.bounds
+      return bb if t.nil? || bb.empty? || t.identity?
+      out = Geom::BoundingBox.new
+      (0..7).each { |i| out.add(t * bb.corner(i)) }
+      out
+    end
+
+    def self.entity_owner(ent)
+      if ent.is_a?(Sketchup::Vertex)
+        edge = ent.respond_to?(:edges) ? ent.edges.first : nil
+        return edge && edge.parent
+      end
+      ent.respond_to?(:parent) ? ent.parent : nil
+    end
+
+    def self.anchor_hints(model, a)
+      (a['path'] || []).map { |pid| entity_by_pid(model, pid) }
+                       .select { |i| i && i.valid? && i.respond_to?(:definition) }
+    end
+
+    # Đối tượng của bộ dim Kích thước đối tượng / cánh không còn nằm trực tiếp
+    # trong ngữ cảnh lúc tạo (đã bị gom vào group khác): biến đổi từ nơi chứa nó
+    # về toạ độ của ngữ cảnh, để dim vẫn vẽ đúng chỗ.
+    def self.ctx_transforms(model, ctx, sel)
+      owner = ctx.respond_to?(:parent) ? ctx.parent : model
+      ctx_tr = nil
+      out = {}
+      sel.each do |e|
+        next if e.parent == owner
+        ctx_tr ||= owner_world_tr(owner) || IDENTITY_TR
+        t = owner_world_tr(e.parent)
+        out[e] = ctx_tr.inverse * t if t
+      end
+      out
+    end
+
+    def self.pre_tr(e)
+      (@ctx_pre && @ctx_pre[e]) || IDENTITY_TR
+    end
+
     # ================= Theo dõi đối tượng (bám theo cả khi bị tạo lại / đổi id) =================
     def self.bb_of(e)
       b = e.bounds
@@ -1261,13 +1338,15 @@ module HP
 
     # Vị trí giữ KHOẢNG CÁCH CỐ ĐỊNH tới mép gần nhất của hộp bao (theo từng
     # trục), không theo tỉ lệ %: group lớn (cả tủ/cả phòng) to ra ở phía xa
-    # khi sửa chi tiết khác thì điểm dim không bị trượt.
+    # khi sửa chi tiết khác thì điểm dim không bị trượt. Hộp bao tính theo toạ
+    # độ thế giới (đối tượng có thể đã bị gom vào group khác).
     def self.resolve_by_trk(model, a)
       t = a['trk']
       return nil unless t && t['n']
       e = find_instance_in(model.entities, t)
       return nil unless e
-      bb = e.bounds
+      bb = world_bounds(e)
+      return nil if bb.empty?
       mn = [bb.min.x.to_f, bb.min.y.to_f, bb.min.z.to_f]
       mx = [bb.max.x.to_f, bb.max.y.to_f, bb.max.z.to_f]
       old = t['bb'] || (mn + mx)
@@ -1285,15 +1364,16 @@ module HP
     # điểm bám vào đỉnh / cạnh còn tồn tại (đi theo hình học khi chỉnh sửa bên trong)
     def self.resolve_bound(model, a)
       return nil unless a['v'] || a['e']
-      tr = IDENTITY_TR
-      (a['path'] || []).each do |pid|
-        inst = entity_by_pid(model, pid)
-        return nil unless inst && inst.valid? && inst.respond_to?(:transformation)
-        tr = tr * inst.transformation
-      end
+      hints = anchor_hints(model, a)
+      near = a['w'] && Geom::Point3d.new(a['w'][0], a['w'][1], a['w'][2])
+      fallback = (a['path'] || []).empty? ? model : (hints.last && hints.last.definition)
       if a['v']
         v = entity_by_pid(model, a['v'])
-        return tr * v.position if v && v.valid? && v.respond_to?(:position)
+        if v && v.valid? && v.respond_to?(:position)
+          lp = v.position
+          tr = owner_world_tr(entity_owner(v) || fallback, hints, near, lp)
+          return tr * lp if tr
+        end
       end
       if a['e']
         e = entity_by_pid(model, a['e'])
@@ -1304,7 +1384,8 @@ module HP
           lp = Geom::Point3d.new(sp.x.to_f + (ep.x.to_f - sp.x.to_f) * r,
                                  sp.y.to_f + (ep.y.to_f - sp.y.to_f) * r,
                                  sp.z.to_f + (ep.z.to_f - sp.z.to_f) * r)
-          return tr * lp
+          tr = owner_world_tr(entity_owner(e) || fallback, hints, near, lp)
+          return tr * lp if tr
         end
       end
       nil
@@ -1330,39 +1411,22 @@ module HP
       w ? Geom::Point3d.new(w[0], w[1], w[2]) : nil
     end
 
+    # vị trí trong chi tiết trong cùng của đường dẫn (toạ độ cục bộ 'p'),
+    # cộng mọi cấp cha HIỆN TẠI của chi tiết đó
     def self.resolve_anchor_exact(model, a)
       return nil unless a
-      tr = IDENTITY_TR
-      ok = true
-      (a['path'] || []).each do |pid|
-        inst = entity_by_pid(model, pid)
-        if inst && inst.valid? && inst.respond_to?(:transformation)
-          tr = tr * inst.transformation
-        else
-          ok = false
-          break
-        end
-      end
-      return nil unless ok
-      if a['v']
-        v = entity_by_pid(model, a['v'])
-        return tr * v.position if v && v.valid? && v.respond_to?(:position)
-      end
-      if a['e']
-        e = entity_by_pid(model, a['e'])
-        if e && e.valid? && e.respond_to?(:start)
-          sp = e.start.position
-          ep = e.end.position
-          r  = a['r'].to_f
-          lp = Geom::Point3d.new(sp.x.to_f + (ep.x.to_f - sp.x.to_f) * r,
-                                 sp.y.to_f + (ep.y.to_f - sp.y.to_f) * r,
-                                 sp.z.to_f + (ep.z.to_f - sp.z.to_f) * r)
-          return tr * lp
-        end
-      end
+      pt = resolve_bound(model, a)
+      return pt if pt
       p = a['p']
       return nil unless p
-      tr * Geom::Point3d.new(p[0], p[1], p[2])
+      local = Geom::Point3d.new(p[0], p[1], p[2])
+      path = a['path'] || []
+      return local if path.empty?
+      inner = entity_by_pid(model, path.last)
+      return nil unless inner && inner.valid? && inner.respond_to?(:transformation)
+      near = a['w'] && Geom::Point3d.new(a['w'][0], a['w'][1], a['w'][2])
+      tr = world_tr_of(inner, anchor_hints(model, a), near, local)
+      tr && tr * local
     end
 
     def self.world_anchor(pos, model = nil)
@@ -1584,7 +1648,7 @@ module HP
         next if path.nil? || path.empty?
         insts = path.map { |x| x.is_a?(Integer) ? entity_by_pid(model, x) : x }
         next if insts.any? { |e| e.nil? || !e.valid? || !e.respond_to?(:transformation) }
-        tr = inst_product(insts[0...-1])
+        tr = owner_world_tr(insts.last.parent, insts) || inst_product(insts[0...-1])
         bb = insts.last.bounds
         next if bb.empty?
         (0..7).each do |i|
@@ -3378,6 +3442,11 @@ module HP
         if e && e.valid? && e.respond_to?(:bounds)
           parts.concat(entity_geometry_fp(e, model))
           parts.concat(bb_of(e).map { |v| (v / (0.01 * MM)).round })
+          # đối tượng nằm trong group khác: dời group cha cũng phải cập nhật dim
+          unless e.parent.is_a?(Sketchup::Model)
+            wt = owner_world_tr(e.parent)
+            parts.concat(wt ? wt.to_a.map { |v| v.to_f.round(6) } : ['nowt'])
+          end
         else
           parts << "x#{pid}"
         end
@@ -3453,7 +3522,9 @@ module HP
               fails += 1
               next
             end
+            @ctx_pre = ctx_transforms(model, ctx, sel)
             lay = (mode == 'obj') ? compute_obj(sel, obj_two_d?, s['vd']) : compute_layout(ctx, sel)
+            @ctx_pre = nil
             if lay.nil?
               fails += 1
               next
@@ -3469,6 +3540,7 @@ module HP
             end
           end
         rescue => err
+          @ctx_pre = nil
           fails += 1
           puts "HP Auto Dim compute: #{err.message} (#{err.backtrace.first})"
         end

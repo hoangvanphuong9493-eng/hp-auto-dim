@@ -1,4 +1,4 @@
-# Lịch sử làm việc: HP Auto Dim 2.16.0 → 2.17.0
+# Lịch sử làm việc: HP Auto Dim 2.16.0 → 2.17.1
 
 Ghi lại các vấn đề người dùng gặp, nguyên nhân tìm được, cách đã sửa và cách đã kiểm tra, để phiên làm việc sau có thể làm tiếp.
 
@@ -68,6 +68,14 @@ Người dùng yêu cầu bỏ 2 nút "Hiển thị kích thước khi chọn" v
 - Nhóm gốc bị xóa nhưng còn bản copy: bộ dim coi như đã xóa (`owned_items`).
 - Dấu vân tay của đối tượng được dim gồm cả hộp bao, để bắt thay đổi mà observer không báo.
 - Nút "Cập nhật kích thước" (`manual_refresh`) báo người dùng hoàn tất thao tác / thoát group trước nếu chưa an toàn.
+
+### 9. Dim nhảy về gốc toạ độ (2.17.1)
+Phân tích file "C DƯƠNG P NGỦ" (SketchUp 2023, 9 bộ Dim liên tiếp, 3 phòng đặt xa gốc toạ độ). Dim trong file có đoạn "~ 18602", "~ 21497" mm. Giải toạ độ dim: các điểm neo vào tủ/giường bị lệch đúng (21085, 5364) = góc trong của phòng; điểm neo vào tường đúng. Nguyên nhân: lúc tạo dim các tủ nằm ngoài cùng; sau đó tủ được gom vào group mới gốc tại góc phòng, persistent id giữ nguyên nhưng `transformation` thành toạ độ trong group mới. Code chỉ nhân các transform trên đường dẫn đã lưu (`inst_product(path)`) nên thiếu transform của group mới.
+- `owner_world_tr` / `world_tr_of`: lần ngược từ nơi chứa (Model hoặc definition) lên mọi cấp cha hiện tại; component nhiều bản thì chọn bản có trong đường dẫn đã lưu, nếu không thì bản đặt điểm gần vị trí lúc tạo nhất.
+- `resolve_bound`, `resolve_anchor_exact`, `resolve_by_trk` (hộp bao thế giới `world_bounds`), `depth_range` dùng cách tính trên.
+- Kích thước đối tượng / cánh: `ctx_transforms` + `pre_tr` đưa đối tượng đã bị lồng sâu hơn về toạ độ của ngữ cảnh lúc tạo dim.
+- Dấu vân tay của đối tượng được dim gồm cả biến đổi của các cấp cha, để chỉ dời group cha cũng cập nhật dim.
+- Ca kiểm tra `test/cases/nest_test.rb` mô phỏng đúng tình huống; bản 2.17.0 cho dim tại 915 / 2415 mm (lệch 21085), bản 2.17.1 đúng chỗ.
 
 ## Hạn chế đã biết
 

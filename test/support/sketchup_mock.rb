@@ -287,7 +287,7 @@ module Sketchup
   class Drawingelement < Entity
     attr_accessor :material
     attr_reader :layer
-    def parent; parent_entities.parent; end
+    def parent; parent_entities && parent_entities.parent; end
     def layer=(l) @layer = l; parent_entities.modified(self) if parent_entities end
     def hidden=(v) @hidden = v; parent_entities.modified(self) if parent_entities end
     def hidden?; @hidden ? true : false; end
@@ -407,6 +407,12 @@ module Sketchup
       nil
     end
     def modified(e) notify(:onElementModified, e) end
+    # move an entity out of this collection without erasing it (keeps persistent id)
+    def detach(e)
+      return unless @items.delete(e)
+      notify(:onElementRemoved, e.persistent_id)
+      e
+    end
   end
 
   class ComponentDefinition < Entity
@@ -647,4 +653,23 @@ def make_box(ents, o, s, name = 'Box')
   e.add_face(pt[0, 0, 0], pt[0, y, 0], pt[0, y, z], pt[0, 0, z])
   e.add_face(pt[x, 0, 0], pt[x, 0, z], pt[x, y, z], pt[x, y, 0])
   ents.add_instance(d, Geom::Transformation.translation(Geom::Vector3d.new(*o.map(&:mm))))
+end
+
+# Simulate "Make Group" on root instances: they move into a new group whose
+# origin is `origin_mm`, keeping their persistent ids and world positions.
+def make_group_of(insts, origin_mm, name = 'Nhom moi')
+  model = Sketchup.active_model
+  d = model.definitions.add_def(Sketchup::ComponentDefinition.new(name, true))
+  t = Geom::Transformation.translation(Geom::Vector3d.new(*origin_mm.map(&:mm)))
+  g = Sketchup::Group.new(d)
+  model.start_operation('Make Group')
+  insts.each do |i|
+    i.parent_entities.detach(i)
+    i.instance_variable_set(:@transformation, t.inverse * i.transformation)
+    d.entities.insert(i)
+  end
+  model.entities.insert(g)
+  g.instance_variable_set(:@transformation, t)
+  model.commit_operation
+  g
 end
